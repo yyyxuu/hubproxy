@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildHandler } from '../src/index'
 import type { Env, FetchLike } from '../src/types'
 
@@ -37,6 +37,25 @@ function makeFetch(routes: Record<string, { status?: number; body: unknown }>) {
 }
 
 const HUB_ENTRY = 'hub.example.com'
+
+// Cache API 的假实现（node 里没有 caches 全局）：键为请求 URL
+function stubCaches(): Map<string, Response> {
+  const store = new Map<string, Response>()
+  vi.stubGlobal('caches', {
+    default: {
+      match: (key: string) => Promise.resolve(store.get(key)?.clone()),
+      put: (key: string, res: Response) => {
+        store.set(key, res)
+        return Promise.resolve()
+      },
+    },
+  })
+  return store
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 // ---------- 内置 Web 界面 ----------
 
@@ -104,21 +123,21 @@ describe('GET / 内置 Web 界面', () => {
 // ---------- 镜像搜索 / 标签 ----------
 
 describe('GET /api/search', () => {
-  it('代理 Docker Hub 搜索并规范化官方镜像（library 命名空间）', async () => {
+  it('代理 Docker Hub v1 搜索并规范化官方镜像（library 命名空间）', async () => {
     const { calls, fetchFn } = makeFetch({
-      'registry.hub.docker.com': {
+      'index.docker.io': {
         body: {
-          count: 1,
-          results: [{ repo_name: 'nginx', short_description: 'Official build', is_official: true, star_count: 10, pull_count: 20 }],
+          num_results: 1,
+          results: [{ name: 'nginx', description: 'Official build', is_official: true, star_count: 10, pull_count: 20 }],
         },
       },
     })
     const handler = buildHandler(fetchFn)
     const res = await handler(new Request(`https://${HUB_ENTRY}/api/search?q=nginx`), makeEnv())
     expect(res.status).toBe(200)
-    expect(calls[0].url).toBe(
-      'https://registry.hub.docker.com/v2/search/repositories/?query=nginx&page=1&page_size=25',
-    )
+    expect(calls[0].url).toBe('https://index.docker.io/v1/search?q=nginx&page=1&n=25')
+    // 无 User-Agent 的请求更容易被 Docker Hub WAF 直接 429
+    expect(calls[0].headers.get('User-Agent')).toBe('hubproxy-worker')
     await expect(res.json()).resolves.toEqual({
       count: 1,
       results: [
@@ -135,21 +154,19 @@ describe('GET /api/search', () => {
     })
   })
 
-  it('查询含 / 时按命名空间列出仓库并按名称过滤', async () => {
+  it('查询含 / 时按命名空间与名称过滤结果', async () => {
     const { calls, fetchFn } = makeFetch({
-      'registry.hub.docker.com': {
+      'index.docker.io': {
         body: {
-          count: 2,
-          results: [{ repo_name: 'app' }, { repo_name: 'app2' }, { repo_name: 'other' }],
+          num_results: 3,
+          results: [{ name: 'user/app' }, { name: 'user/app2' }, { name: 'user/other' }],
         },
       },
     })
     const handler = buildHandler(fetchFn)
     const res = await handler(new Request(`https://${HUB_ENTRY}/api/search?q=user/app`), makeEnv())
     expect(res.status).toBe(200)
-    expect(calls[0].url).toBe(
-      'https://registry.hub.docker.com/v2/repositories/user/?page=1&page_size=25',
-    )
+    expect(calls[0].url).toBe('https://index.docker.io/v1/search?q=user%2Fapp&page=1&n=25')
     const data = (await res.json()) as { count: number; results: Array<{ repo_name: string }> }
     expect(data.count).toBe(2)
     expect(data.results.map(r => r.repo_name)).toEqual(['user/app', 'user/app2'])
@@ -162,39 +179,98 @@ describe('GET /api/search', () => {
   })
 
   it('上游 404 映射为 404 未找到', async () => {
-    const handler = buildHandler(makeFetch({ 'registry.hub.docker.com': { status: 404, body: {} } }).fetchFn)
+    const handler = buildHandler(makeFetch({ 'index.docker.io': { status: 404, body: {} } }).fetchFn)
     const res = await handler(new Request(`https://${HUB_ENTRY}/api/search?q=zzz`), makeEnv())
     expect(res.status).toBe(404)
     await expect(res.json()).resolves.toEqual({ error: '未找到相关镜像' })
   })
+
+  it('新鲜期内命中边缘缓存，不再请求上游', async () => {
+    stubCaches()
+    const { calls, fetchFn } = makeFetch({
+      'index.docker.io': { body: { num_results: 1, results: [{ name: 'redis', is_official: true }] } },
+    })
+    const handler = buildHandler(fetchFn)
+    const url = `https://${HUB_ENTRY}/api/search?q=redis&page=1&page_size=25`
+    const first = await handler(new Request(url), makeEnv())
+    const second = await handler(new Request(url), makeEnv())
+    expect(first.status).toBe(200)
+    expect(calls).toHaveLength(1)
+    await expect(second.json()).resolves.toEqual(await first.json())
+  })
+
+  it('上游 429 时回退到过期缓存而不是报错', async () => {
+    const store = stubCaches()
+    const okFetch = makeFetch({ 'index.docker.io': { body: { num_results: 1, results: [{ name: 'redis' }] } } })
+    const url = `https://${HUB_ENTRY}/api/search?q=redis&page=1&page_size=25`
+    expect((await buildHandler(okFetch.fetchFn)(new Request(url), makeEnv())).status).toBe(200)
+
+    // 把写入时间改成很久以前，模拟缓存已过新鲜期
+    const [key, cached] = [...store.entries()][0]
+    store.set(key, new Response(await cached.text(), { headers: { 'X-Cached-At': '1' } }))
+
+    const limited = buildHandler(makeFetch({ 'index.docker.io': { status: 429, body: {} } }).fetchFn)
+    const res = await limited(new Request(url), makeEnv())
+    expect(res.status).toBe(200)
+    const data = (await res.json()) as { results: Array<{ name: string }> }
+    expect(data.results[0].name).toBe('redis')
+  })
 })
 
 describe('GET /api/tags/:namespace/:name', () => {
-  it('透传分页参数并映射为 { tags, has_more }', async () => {
+  // tags/list 需要 bearer token：auth.docker.io 换发 + registry-1 取列表
+  const tokenRoute = { 'auth.docker.io': { body: { token: 'anon-token', expires_in: 300 } } }
+
+  it('整份取回后按版本号降序排序（latest 置顶），再分页', async () => {
     const { calls, fetchFn } = makeFetch({
-      'registry.hub.docker.com': {
-        body: {
-          next: 'https://registry.hub.docker.com/v2/...page=3',
-          results: [
-            {
-              name: '1.27-alpine',
-              full_size: 12345,
-              last_updated: '2026-01-02T03:04:05Z',
-              images: [{ architecture: 'amd64', os: 'linux', size: 12345 }],
-            },
-          ],
-        },
+      ...tokenRoute,
+      'registry-1.docker.io': {
+        body: { name: 'library/nginx', tags: ['1.9', 'alpine', '1.10-alpine', 'latest', '1.10', '1', '1.31'] },
       },
     })
     const handler = buildHandler(fetchFn)
-    const res = await handler(new Request(`https://${HUB_ENTRY}/api/tags/library/nginx?page=2`), makeEnv())
-    expect(res.status).toBe(200)
-    expect(calls[0].url).toBe(
-      'https://registry.hub.docker.com/v2/repositories/library/nginx/tags?page=2&page_size=100&ordering=last_updated',
+    const res = await handler(
+      new Request(`https://${HUB_ENTRY}/api/tags/library/nginx?page=1&page_size=4`),
+      makeEnv(),
     )
-    const data = (await res.json()) as { tags: Array<{ name: string }>; has_more: boolean }
-    expect(data.has_more).toBe(true)
-    expect(data.tags[0].name).toBe('1.27-alpine')
+    expect(res.status).toBe(200)
+    expect(calls[0].url).toBe('https://auth.docker.io/token?service=registry.docker.io&scope=repository%3Alibrary%2Fnginx%3Apull')
+    expect(calls[1].url).toBe('https://registry-1.docker.io/v2/library/nginx/tags/list?n=5000')
+    expect(calls[1].headers.get('Authorization')).toBe('Bearer anon-token')
+    await expect(res.json()).resolves.toEqual({
+      tags: [{ name: 'latest' }, { name: '1.31' }, { name: '1.10' }, { name: '1.10-alpine' }],
+      has_more: true,
+    })
+  })
+
+  it('第二页沿用同一排序（不重复、不跳号）', async () => {
+    const { fetchFn } = makeFetch({
+      ...tokenRoute,
+      'registry-1.docker.io': {
+        body: { tags: ['1.9', 'alpine', '1.10-alpine', 'latest', '1.10', '1', '1.31'] },
+      },
+    })
+    const res = await buildHandler(fetchFn)(
+      new Request(`https://${HUB_ENTRY}/api/tags/library/nginx?page=2&page_size=4`),
+      makeEnv(),
+    )
+    await expect(res.json()).resolves.toEqual({
+      tags: [{ name: '1.9' }, { name: '1' }, { name: 'alpine' }],
+      has_more: false,
+    })
+  })
+
+  it('空仓库（tags 为 null）返回空列表', async () => {
+    const { fetchFn } = makeFetch({
+      ...tokenRoute,
+      'registry-1.docker.io': { body: { name: 'library/empty', tags: null } },
+    })
+    const res = await buildHandler(fetchFn)(
+      new Request(`https://${HUB_ENTRY}/api/tags/library/empty`),
+      makeEnv(),
+    )
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toEqual({ tags: [], has_more: false })
   })
 
   it('路径段数不足返回 400', async () => {

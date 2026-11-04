@@ -24,8 +24,8 @@ HubProxy 的 Cloudflare Workers 实现：单个 Worker + 单个子域名（如 `
 | `/search` | 镜像搜索 |
 | `/search/:namespace/:name` | 镜像标签详情（筛选框只筛选当前镜像已加载的标签） |
 | `/favicon.ico` | 站点图标（与 `web/public/favicon.ico` 同一份，内联） |
-| `/api/search?q=&page=` | Docker Hub 镜像搜索（含 `user/repo` 形式） |
-| `/api/tags/:namespace/:name?page=` | 镜像标签列表，返回 `{ tags, has_more }` |
+| `/api/search?q=&page=` | Docker Hub 镜像搜索（含 `user/repo` 形式；走 `index.docker.io` v1 搜索 + 边缘缓存 15 分钟，429 时回退旧缓存） |
+| `/api/tags/:namespace/:name?page=` | 镜像标签列表，返回 `{ tags, has_more }`（走 Registry V2 `tags/list`：只有标签名，整份取回后按版本号降序排列、`latest` 置顶，再分页；整份列表边缘缓存 15 分钟） |
 | `/api/releases?repo=owner/repo&per_page=` | GitHub 仓库 Releases 解析，资产地址改写为本站加速路径 |
 | `/api/*`（其余） | 404 JSON |
 | `/v2`、`/v2/*` | Docker Registry 代理 |
@@ -51,6 +51,11 @@ HubProxy 的 Cloudflare Workers 实现：单个 Worker + 单个子域名（如 `
 KV 绑定：`TOKENS`（token 缓存）、`MANIFESTS`（manifest 缓存，仅 immutable digest）。
 
 > **限速说明**：代码内不自建速率限制。如需限流，在 Cloudflare Dashboard → 安全性 → WAF → 速率限制规则 中按客户端 IP 配置 zone 级规则即可。
+>
+> Docker Hub 的匿名拉取配额（100 次/6 小时/出口 IP）对 Cloudflare 共享出口基本长期耗尽，直连会大面积 429。
+> 可把 `registry-1.docker.io` 的上游改成 Google 的拉通缓存 `mirror.gcr.io`（匿名可用、无需凭据）：
+> `UPSTREAM_REGISTRIES = '{"registry-1.docker.io":{"upstream":"mirror.gcr.io","authHost":"https://auth.docker.io/token","authType":"anonymous","enabled":true}}'`。
+> 它没有 SLA/配额承诺，属于可选加速手段，删掉该变量即回到直连。
 
 ## 本地开发
 

@@ -99,8 +99,6 @@ pre{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;fo
 .tag-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--border);padding:11px 2px;flex-wrap:wrap}
 .tag-row .info{min-width:0;display:flex;flex-direction:column;gap:3px}
 .tag-row .name{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13.5px;word-break:break-all}
-.archs{display:flex;gap:6px;flex-wrap:wrap}
-.arch{border-radius:6px;background:var(--primary-soft);color:var(--primary);padding:1px 7px;font-size:11.5px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .skeleton{height:56px;border-radius:11px;background:linear-gradient(90deg,var(--border),var(--card),var(--border));background-size:200% 100%;animation:shimmer 1.2s infinite}
 @keyframes shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
 footer{border-top:1px solid var(--border);margin-top:34px;padding:22px 0 40px;text-align:center;color:var(--muted);font-size:13px}
@@ -667,20 +665,11 @@ footer{border-top:1px solid var(--border);margin-top:34px;padding:22px 0 40px;te
     return location.host + '/' + current.ns + '/' + current.name + (tag ? ':' + tag : '');
   }
 
+  // 标签只有名字（tags/list 不返回体积/更新时间/架构）
   function renderTag(tag) {
     var pull = imageName(tag.name);
-    var archs = [];
-    (tag.images || []).forEach(function (image) {
-      if (!image.architecture || image.architecture === 'unknown') return;
-      var label = image.os && image.os !== 'unknown' ? image.os + '/' + image.architecture : image.architecture;
-      if (image.variant) label += '/' + image.variant;
-      if (archs.indexOf(label) < 0) archs.push(label);
-    });
-    var size = fmtSize(tag.full_size);
     return '<div class="tag-row"><div class="info">' +
       '<span class="name">' + esc(tag.name) + '</span>' +
-      '<span class="muted small">' + (size ? size + ' · ' : '') + esc(fmtDate(tag.last_updated)) + '</span>' +
-      (archs.length ? '<span class="archs">' + archs.map(function (a) { return '<span class="arch">' + esc(a) + '</span>'; }).join('') + '</span>' : '') +
       '</div><button class="btn ghost" data-pull="' + esc(pull) + '">复制</button></div>';
   }
 

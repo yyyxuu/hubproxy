@@ -34,6 +34,8 @@ MANIFEST_CACHE_TTL = "3600"
 # 不设置时内置默认覆盖 Docker Hub / ghcr.io / gcr.io / quay.io / registry.k8s.io；
 # 合法 JSON 会与内置默认合并，非法 JSON 静默回退内置默认。
 # UPSTREAM_REGISTRIES = '{"ghcr.io":{"upstream":"ghcr.io","authHost":"https://ghcr.io/token","authType":"github","enabled":true}}'
+# Docker Hub 拉取受限（匿名 100 次/6h 按出口 IP 共享）时可改走 Google 的拉通缓存，无需任何凭据：
+# UPSTREAM_REGISTRIES = '{"registry-1.docker.io":{"upstream":"mirror.gcr.io","authHost":"https://auth.docker.io/token","authType":"anonymous","enabled":true}}'
 # IP 黑白名单（逗号分隔，支持 CIDR，IPv6 归一为 /64；基于 CF-Connecting-IP，黑名单命中即 403）
 # IP_WHITELIST = ""
 # IP_BLACKLIST = ""

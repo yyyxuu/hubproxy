@@ -100,7 +100,7 @@ export function buildHandler(
       } catch {
         return jsonResponse({ error: '路径编码非法' }, 400)
       }
-      return handleTags(request, fetchFn, namespace, name)
+      return handleTags(request, fetchFn, env, namespace, name)
     }
     if (path === '/api' || path.startsWith('/api/')) {
       return jsonResponse({ error: '接口不存在' }, 404)
