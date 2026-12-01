@@ -138,11 +138,11 @@ footer{border-top:1px solid var(--border);margin-top:34px;padding:22px 0 40px;te
       </div>
       <div class="hints">
         <span class="hint-label">快捷示例：</span>
-        <button class="chip" data-fill="https://github.com/sky22333/hubproxy">仓库 Releases 解析</button>
-        <button class="chip" data-fill="https://github.com/sky22333/hubproxy/releases/download/v1.2.5/hubproxy-linux-amd64.tar.gz">Release 资产包</button>
-        <button class="chip" data-fill="https://github.com/sky22333/hubproxy/archive/refs/heads/main.zip">分支源码（Zip）</button>
-        <button class="chip" data-fill="https://raw.githubusercontent.com/sky22333/hubproxy/main/README.md">Raw 原始文件</button>
-        <button class="chip" data-fill="https://github.com/sky22333/hubproxy.git">Git 仓库克隆</button>
+        <button class="chip" data-fill="https://github.com/{repo}">仓库 Releases 解析</button>
+        <button class="chip" data-fill="https://github.com/{repo}/releases/download/v1.2.5/hubproxy-linux-amd64.tar.gz">Release 资产包</button>
+        <button class="chip" data-fill="https://github.com/{repo}/archive/refs/heads/main.zip">分支源码（Zip）</button>
+        <button class="chip" data-fill="https://raw.githubusercontent.com/{repo}/main/README.md">Raw 原始文件</button>
+        <button class="chip" data-fill="https://github.com/{repo}.git">Git 仓库克隆</button>
       </div>
       <p class="err" id="convertErr" hidden></p>
       <div class="result" id="result" hidden>
@@ -447,6 +447,7 @@ footer{border-top:1px solid var(--border);margin-top:34px;padding:22px 0 40px;te
   var GITHUB_HOSTS = ['github.com/', 'raw.githubusercontent.com/', 'gist.githubusercontent.com/', 'gist.github.com/', 'api.github.com/', 'huggingface.co/', 'cdn-lfs.hf.co/'];
   var MODE_LABELS = { raw: '原始链接', clone: 'Git Clone', wget: 'Wget', curl: 'cURL' };
   var mode = 'raw';
+  var DEFAULT_REPO = 'yyyxuu/hubproxy';
 
   function normalizeLink(raw) {
     var link = String(raw || '').trim();
@@ -461,7 +462,7 @@ footer{border-top:1px solid var(--border);margin-top:34px;padding:22px 0 40px;te
     var parts = s.split(/[?#]/)[0].split('/').filter(Boolean);
     if (parts.length === 0) return null;
     if (parts[0].indexOf('.') >= 0) {
-      if (parts[0] !== 'github.com') return null;
+      if (parts[0] !== 'github.com' && parts[0] !== 'raw.githubusercontent.com') return null;
       parts.shift();
     }
     if (parts.length < 2) return null;
@@ -469,6 +470,11 @@ footer{border-top:1px solid var(--border);margin-top:34px;padding:22px 0 40px;te
     var repo = parts[1].replace(/\.git$/, '');
     if (!/^[A-Za-z0-9_.-]+$/.test(owner) || !/^[A-Za-z0-9_.-]+$/.test(repo)) return null;
     return { repo: owner + '/' + repo, root: parts.length === 2 };
+  }
+
+  function chipUrl(chip) {
+    var found = parseRepo($('urlInput').value);
+    return chip.dataset.fill.replace('{repo}', found ? found.repo : DEFAULT_REPO);
   }
 
   function convert() {
@@ -513,7 +519,7 @@ footer{border-top:1px solid var(--border);margin-top:34px;padding:22px 0 40px;te
   $('copyBtn').addEventListener('click', function () { copy($('resultText').textContent, $('copyBtn')); });
   Array.prototype.forEach.call(document.querySelectorAll('.chip'), function (chip) {
     chip.addEventListener('click', function () {
-      $('urlInput').value = chip.dataset.fill;
+      $('urlInput').value = chipUrl(chip);
       convert();
     });
   });
