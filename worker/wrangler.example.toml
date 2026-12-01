@@ -6,6 +6,12 @@ main = "src/index.ts"
 # Workers 平台兼容性日期
 compatibility_date = "2026-10-12"
 
+# Smart Placement：把 Worker 调度到更靠近上游（GitHub / Docker 镜像源）的机房，降低回源 RTT。
+# 默认开启。若不需要（希望 Worker 始终在用户就近机房执行），注释掉整段，
+# 并在 Cloudflare Dashboard 中同步关闭，否则 deploy 会提示本地配置与远端不一致。
+[placement]
+mode = "smart"
+
 # KV 命名空间：部署前必须先运行
 #   npx wrangler kv namespace create TOKENS
 #   npx wrangler kv namespace create MANIFESTS
